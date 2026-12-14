@@ -413,16 +413,28 @@ if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(
   addEventListener("hashchange",route);
   $("newsMore").onclick=()=>{fromMain=true;location.hash="news";};
   $("newsBack").onclick=()=>{if(fromMain)history.back();else location.hash="";};
-  async function newsEdit(inputs,done){
+  // 게시·빼기는 바로 보내지 않고 모아 두었다가, 마지막으로 누르고 3초 뒤에 한 번에 보낸다(연달아 누를 때 서버 실행이 겹쳐 사라지지 않게).
+  const editQ={approve:[],hide:[]};let editT=null;
+  function queueEdit(kind,t){
+    editQ[kind].push(t);clearTimeout(editT);
+    const n=editQ.approve.length+editQ.hide.length;
+    $("refreshMsg").textContent=`기사 ${n}개 모으는 중… 3초 뒤에 한 번에 보내요.`;
+    editT=setTimeout(flushEdits,3000);
+  }
+  async function flushEdits(){
+    const a=editQ.approve.splice(0),h=editQ.hide.splice(0);if(!a.length&&!h.length)return;
+    const inputs={};if(a.length)inputs.approve=JSON.stringify(a);if(h.length)inputs.hide=JSON.stringify(h);
+    const what=[a.length?`게시 ${a.length}개`:"",h.length?`빼기 ${h.length}개`:""].filter(Boolean).join(" · ");
     try{
       const r=await fetch("https://api.github.com/repos/kmj-spec/jw4-record/actions/workflows/update.yml/dispatches",{method:"POST",headers:{"Accept":"application/vnd.github+json","Authorization":"Bearer "+ls("jwToken")},body:JSON.stringify({ref:"main",inputs})});
-      $("refreshMsg").textContent=r.ok?done+" 1~2분 뒤 모든 화면에 반영돼요.":"이 기기에만 반영됐어요. 서버 반영은 실패했어요("+r.status+").";
-    }catch(e){$("refreshMsg").textContent="이 기기에만 반영됐어요. 인터넷 연결을 확인해 주세요.";}
+      $("refreshMsg").textContent=r.ok?`${what} 보냈어요. 1~2분 뒤 모든 화면에 반영돼요.`:`${what}: 이 기기에만 반영됐어요. 서버 반영은 실패했어요(${r.status}).`;
+    }catch(e){$("refreshMsg").textContent=`${what}: 이 기기에만 반영됐어요. 인터넷 연결을 확인해 주세요.`;}
   }
+  addEventListener("pagehide",()=>{if(editQ.approve.length||editQ.hide.length){clearTimeout(editT);flushEdits();}});
   const onNewsClick=e=>{
     const h=e.target.closest("[data-hide]"),o=e.target.closest("[data-ok]");
-    if(h){const t=h.dataset.hide;if(!confirm(`이 기사를 목록에서 뺄까요?\n\n${t}`))return;hiddenNews.add(nkey(t));keep("jwNewsHide",hiddenNews);renderNews();newsEdit({hide:t},"기사를 뺐어요.");}
-    if(o){const t=o.dataset.ok;okNews.add(nkey(t));keep("jwNewsOk",okNews);renderNews();newsEdit({approve:t},"기사를 게시했어요.");}
+    if(h){const t=h.dataset.hide;if(!confirm(`이 기사를 목록에서 뺄까요?\n\n${t}`))return;hiddenNews.add(nkey(t));keep("jwNewsHide",hiddenNews);renderNews();queueEdit("hide",t);}
+    if(o){const t=o.dataset.ok;okNews.add(nkey(t));keep("jwNewsOk",okNews);renderNews();queueEdit("approve",t);}
   };
   $("newsSec").addEventListener("click",onNewsClick);$("newsArch").addEventListener("click",onNewsClick);
   async function loadNews(){
